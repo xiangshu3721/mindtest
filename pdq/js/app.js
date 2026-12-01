@@ -1,3 +1,4 @@
+import { pdq4OrderKey } from "./cloud-client.js";
 import { mountPdq4Cloud } from "./cloud-kit.js";
 import { pdq4Nickname } from "./cloud-payload.js";
 import {
@@ -28,6 +29,62 @@ const state = {
 };
 
 let advanceToken = 0;
+
+const kit = () => window.ResultKit || null;
+
+/** 历史记录对应的云端 key：与 cloud-kit 存链接用的 key 是同一个公式。 */
+export function pdq4HistoryKey(nickname, answers) {
+  return pdq4OrderKey(pdq4Nickname(nickname), answers);
+}
+
+/** 历史记录里一条的摘要：结论 + 合计与划界 + 得分最高的三个维度。 */
+export function pdq4HistorySummary(result, nickname) {
+  const positives = result.scales.filter((scale) => scale.positive);
+  const top = [...result.scales]
+    .sort((a, b) => b.score - a.score || b.score / b.max - a.score / a.max)
+    .slice(0, 3)
+    .map((scale) => ({
+      label: scale.name,
+      value: `${scale.score} / ${scale.max}`,
+      frac: scale.max ? scale.score / scale.max : 0,
+      tone: scale.positive ? "high" : "ok",
+    }));
+  const names = positives.map((scale) => scale.name).join("、");
+  return {
+    headline: result.verdict.title,
+    sub: `十二维合计 ${result.total} · 达到划界：${names || "无"}`,
+    who: `${nickname} · ${today()}`,
+    metrics: top,
+    notes: positives.length ? [`达到划界：${names}`] : ["没有维度达到划界"],
+  };
+}
+
+function saveHistory() {
+  const k = kit();
+  if (!k || !state.result) return;
+  const key = pdq4HistoryKey(state.nickname, state.answers);
+  k.save(pdq4HistorySummary(state.result, state.nickname), {
+    key,
+    shareKey: key,
+    data: {
+      nickname: state.nickname,
+      answers: state.answers.slice(),
+      rushed: state.rushed,
+    },
+  });
+}
+
+if (kit()) {
+  kit().configure({
+    id: "pdq4",
+    title: "人格障碍筛查 PDQ-4",
+    shareKeyOf: (rec) => {
+      const d = rec && rec.d;
+      if (!d || !Array.isArray(d.answers)) return null;
+      return pdq4HistoryKey(d.nickname, d.answers);
+    },
+  });
+}
 
 function load() {
   try {
@@ -88,6 +145,8 @@ function today() {
 }
 
 function render() {
+  // 先存记录，再画页面：结果页的「历史记录（n）」才能含上刚做的这一条。
+  if (state.step === "report" && state.result) saveHistory();
   const view = {
     cover: renderCover,
     test: renderTest,
@@ -142,7 +201,7 @@ function renderCover() {
       <p class="sub">最多 12 个字。这个称呼会写进分享链接，不收集性别和年龄。</p>
     </div>
     <p class="hint">${esc(state.error)}</p>
-    <div class="actions">${resume}</div>
+    <div class="actions">${resume}${kit() ? kit().historyButton({ always: true, className: "ghost" }) : ""}</div>
     <p class="fine">计分留在这台设备上，报告也可以打印。进入结果页后会准备一条阅读链接，点「分享结果」才会复制。冲动的 6 个小项、15 岁前的 15 个小项，会各自合成 1 分后再计入边缘型和反社会型。这是筛查，不是诊断。</p>
   `);
 }
@@ -280,6 +339,7 @@ function renderReport() {
       <ol>${ledger}</ol>
     </details>
     <div data-cloud-slot></div>
+    ${kit() ? kit().bar(pdq4HistorySummary(result, state.nickname), { restart: false }) : ""}
     <div class="actions">
       <button class="ghost" type="button" data-action="restart">重新测评</button>
       <button class="ghost" type="button" data-action="print">打印报告</button>

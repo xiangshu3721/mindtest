@@ -1,4 +1,6 @@
+import { scl90OrderKey } from "./cloud-client.js";
 import { mountScl90Cloud } from "./cloud-kit.js";
+import { scl90Nickname } from "./cloud-payload.js";
 import { AGES, FACTORS, OPTIONS, QUESTIONS, SCALE } from "./data.js";
 import { formatScore, rushCheck, scoreScl90 } from "./score.js";
 
@@ -17,6 +19,60 @@ const state = {
 };
 
 let advanceToken = 0;
+
+const kit = () => window.ResultKit || null;
+
+/** 历史记录对应的云端 key：与 cloud-kit 存链接用的 key 是同一个公式。 */
+export function scl90HistoryKey(nickname, answers) {
+  return scl90OrderKey(scl90Nickname(nickname), answers);
+}
+
+/** 历史记录里一条的摘要：结论 + 关键数字 + 最高的三个因子。 */
+export function scl90HistorySummary(result, profile) {
+  const top = result.ranked.slice(0, 3).map((factor) => ({
+    label: factor.name,
+    value: formatScore(factor.mean),
+    frac: Math.max(0, Math.min(1, (factor.mean - 1) / 4)),
+    tone: factor.mean >= 3 ? "high" : factor.mean >= 2 ? "mid" : "ok",
+  }));
+  const above = result.ranked.filter((factor) => factor.aboveNorm).map((factor) => factor.name);
+  return {
+    headline: result.verdictTitle,
+    sub: `总分 ${result.total} · 总症状指数 ${formatScore(result.gsi)} · 阳性项目 ${result.positiveCount}`,
+    who: `${profile.name} · ${today()}`,
+    metrics: top,
+    notes: above.length ? [`高于常模：${above.join("、")}`] : ["没有因子高于常模"],
+  };
+}
+
+function saveHistory() {
+  const k = kit();
+  if (!k || !state.result) return;
+  const key = scl90HistoryKey(state.profile.name, state.answers);
+  k.save(scl90HistorySummary(state.result, state.profile), {
+    key,
+    shareKey: key,
+    data: {
+      nickname: state.profile.name,
+      answers: state.answers.slice(),
+      rushed: state.rushed,
+      gender: state.profile.gender,
+      age: state.profile.age,
+    },
+  });
+}
+
+if (kit()) {
+  kit().configure({
+    id: "scl90",
+    title: "SCL-90 症状自评量表",
+    shareKeyOf: (rec) => {
+      const d = rec && rec.d;
+      if (!d || !Array.isArray(d.answers)) return null;
+      return scl90HistoryKey(d.nickname, d.answers);
+    },
+  });
+}
 
 function load() {
   try {
@@ -85,6 +141,8 @@ function barPercent(score) {
 }
 
 function render() {
+  // 先存记录，再画页面：结果页的「历史记录（n）」才能含上刚做的这一条。
+  if (state.step === "report" && state.result) saveHistory();
   const view = {
     cover: renderCover,
     profile: renderProfile,
@@ -128,6 +186,7 @@ function renderCover() {
     </div>
     <div class="actions">
       <button class="primary" data-action="start" type="button">开始测评</button>
+      ${kit() ? kit().historyButton({ always: true, className: "ghost" }) : ""}
     </div>
     <ol class="index">${index}</ol>
     <p class="fine">计分留在这台设备上，报告也可以打印。进入结果页后会准备一条阅读链接，点「分享结果」才会复制。性别和年龄不会上传。结果用来了解最近一周的感受，不是医学诊断。</p>
@@ -326,6 +385,7 @@ function renderReport() {
       <p>这是筛查，不是诊断，也不能代替面谈。</p>
     </div>
     <div data-cloud-slot></div>
+    ${kit() ? kit().bar(scl90HistorySummary(result, profile), { restart: false }) : ""}
     <div class="actions" style="margin-top:22px">
       <button class="ghost" type="button" data-action="restart">重新测评</button>
       <button class="ghost" type="button" data-action="print">打印报告</button>
