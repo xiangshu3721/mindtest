@@ -1,3 +1,4 @@
+import { ecrOrderKey } from "./cloud-client.js";
 import { mountEcrCloud } from "./cloud-kit.js";
 import { ecrNickname } from "./cloud-payload.js";
 import { OPTIONS, QUESTIONS, REVERSE_ITEMS, SCALE, TYPES } from "./data.js";
@@ -18,6 +19,57 @@ const state = {
 };
 
 let advanceToken = 0;
+
+const kit = () => window.ResultKit || null;
+
+/** 历史记录对应的云端 key：与 cloud-kit 存链接用的 key 是同一个公式。 */
+export function ecrHistoryKey(nickname, answers) {
+  return ecrOrderKey(ecrNickname(nickname), answers);
+}
+
+/** 历史记录里一条的摘要：依恋类型 + 回避/焦虑两个均分。 */
+export function ecrHistorySummary(result, nickname) {
+  const metrics = result.dimensions.map((dimension) => ({
+    label: dimension.name,
+    value: formatScore(dimension.mean),
+    frac: Math.max(0, Math.min(1, (dimension.exactMean - 1) / 6)),
+    tone: dimension.mean >= 5 ? "high" : dimension.mean >= 4 ? "mid" : "ok",
+  }));
+  return {
+    headline: result.type.name,
+    sub: `回避 ${formatScore(result.avoidance.mean)} · 焦虑 ${formatScore(result.anxiety.mean)}`,
+    who: nickname,
+    metrics,
+    notes: [axisNote(result)],
+  };
+}
+
+function saveHistory() {
+  const k = kit();
+  if (!k || !state.result) return;
+  const key = ecrHistoryKey(state.nickname, state.answers);
+  k.save(ecrHistorySummary(state.result, state.nickname), {
+    key,
+    shareKey: key,
+    data: {
+      nickname: state.nickname,
+      answers: state.answers.slice(),
+      rushed: false,
+    },
+  });
+}
+
+if (kit()) {
+  kit().configure({
+    id: "ecr",
+    title: "成人依恋 · ECR 亲密关系",
+    shareKeyOf: (rec) => {
+      const d = rec && rec.d;
+      if (!d || !Array.isArray(d.answers)) return null;
+      return ecrHistoryKey(d.nickname, d.answers);
+    },
+  });
+}
 
 function load() {
   try {
@@ -75,6 +127,8 @@ function optionLabel(score) {
 }
 
 function render() {
+  // 先存记录，再画页面：结果页的「历史记录（n）」才能含上刚做的这一条。
+  if (state.step === "report" && state.result) saveHistory();
   const view = {
     cover: renderCover,
     test: renderTest,
@@ -136,6 +190,7 @@ function renderCover() {
     <p class="hint">${esc(state.error)}</p>
     <div class="actions">
       <button class="primary" data-action="start" type="button">开始测评</button>
+      ${kit() ? kit().historyButton({ always: true, className: "ghost" }) : ""}
     </div>
     <h2>两种感觉，四种相处</h2>
     <p class="sub">回避看你对亲近和依赖紧不紧。焦虑看你会不会怕被丢下。两个分数合在一起，归到下面四种里最高的那一型。</p>
@@ -286,6 +341,7 @@ function renderReport() {
       <p>四个数里取最高的一项。这是筛查式的自评，不是诊断。</p>
     </div>
     <div data-cloud-slot></div>
+    ${kit() ? kit().bar(ecrHistorySummary(result, state.nickname), { restart: false }) : ""}
     <div class="actions">
       <button class="ghost" type="button" data-action="restart">重新测评</button>
       <button class="ghost" type="button" data-action="print">打印报告</button>
